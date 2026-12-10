@@ -33,96 +33,91 @@
 
 ## Setup
 
-We recommend you to use [anaconda](https://www.anaconda.com/) to manage dependencies. You may need to change the torch and cuda version according to your computer.
+We recommend you to use [anaconda](https://www.anaconda.com/) to manage dependencies. You may need to change the torch and cuda version according to your computer. Install an [spconv](https://github.com/traveller59/spconv) build that matches that CUDA version (`spconv-cu128` below is for CUDA 12.8).
 
 1. Create conda environment:
 ```
-conda create --name diffssc python=3.8
+conda create --name diffssc python=3.10
 conda activate diffssc
 ```
 
-2. Please install [PyTorch](https://pytorch.org/): 
+2. Please install [PyTorch](https://pytorch.org/) (2.x):
 ```
-conda install pytorch=1.13.0 torchvision torchaudio pytorch-cuda=11.7 -c pytorch -c nvidia
+conda install pytorch torchvision torchaudio pytorch-cuda=12.8 -c pytorch -c nvidia
 ```
 
 3. Install the additional dependencies:
 ```
 cd DiffSSC/
 pip install -r requirements.txt
-```
-
-4. Installing MinkowskiEngine:
-```
-pip3 install -U MinkowskiEngine==0.5.4 --install-option="--blas=openblas" -v --no-deps
-```
-
-5. We use [dvis](https://github.com/SirWyver/dvis) for visualization, which is a lightweight but efficient tool with a web server. We recommend you to use another conda environment to visualize the result. 
-
-```
-conda create --name dvis python=3.8 requests matplotlib pyyaml tqdm imageio
-conda activate dvis
-pip install visdom
-git clone git@github.com:SirWyver/dvis.git
-cd dvis
-pip install .
+pip install spconv-cu128
 ```
 
 ## Datasets
 
-1. You need to download
-  - The **Semantic Scene Completion dataset v1.1** (SemanticKITTI voxel data (700 MB)) from [SemanticKITTI website](http://www.semantic-kitti.org/dataset.html#download)
-  -  The **KITTI Odometry Benchmark calibration data** (Download odometry data set (calibration files, 1 MB)) and the **RGB images** (Download odometry data set (color, 65 GB)) from [KITTI Odometry website](http://www.cvlibs.net/datasets/kitti/eval_odometry.php).
-  - The dataset folder at **/path/to/semantic_kitti** should have the following structure:
+1. Download the SemanticKITTI odometry scans (velodyne, labels, calibration, poses) and the **Semantic Scene Completion dataset v1.1** (voxel labels and invalid masks) from the [SemanticKITTI website](http://www.semantic-kitti.org/dataset.html#download). Point `SEMKITTI_ROOT` at the folder that contains `sequences/`:
+
     ```
-    └── /path/to/semantic_kitti/
-      └── dataset
-        └── sequences
-          ├── 00
-          | ├── image_2
-          | ├── labels
-          | ├── velodyne
-          | ├── voxels
-          | ├── calib.txt
-          | ├── poses.txt
-          | └── times.txt
-          ├── 01
-          ...
+    └── $SEMKITTI_ROOT/
+      └── sequences
+        ├── 00
+        | ├── labels
+        | ├── velodyne
+        | ├── voxels
+        | ├── calib.txt
+        | └── poses.txt
+        ├── 01
+        ...
     ```
 
-2. Create a folder to store SemanticKITTI GroundTruth data at `/path/to/semantic_kitti/groundtruth/folder`.
+2. Build the aggregated maps and the per-scan training samples. Cylinder3D probabilities for the conditional scan are produced by the pretrained model in `torch-pointcloud`. Cached files go to `$DIFFSSC_CACHE` (default `~/.cache/diffssc`).
 
 ```
-python3 map_from_scans.py --/path/to/semantic_kitti/groundtruth/folder
+export SEMKITTI_ROOT=/path/to/semantic_kitti/dataset
+export PYTHONPATH=.
+python scripts/build_maps.py
+python scripts/build_samples.py
 ```
 
-# Scripts
-All the scripts is controlled by the `/DiffSSC/diffssc/config/`
+# Running
 
+Run every command from the repository root with `PYTHONPATH=.`.
 
 ## Training
-To train the diffusion model, adjust the configuration file at `config/config.yaml`, then start the training process with:
+
+Train the diffusion model, then the refinement network. Checkpoints are written into the `--out` directory (`last.pt`, and one file per epoch for the diffusion model).
 
 ```
-python train.py
+python scripts/train_diffusion.py --out runs/diffusion
+python scripts/train_refine.py --out runs/refine
 ```
 
-For the refinement stage, use the configuration in `config/config_refine.yaml` and execute:
+## Inference
 
 ```
-python train_refine.py
+python scripts/infer.py \
+  --ckpt runs/diffusion/last.pt \
+  --refine_ckpt runs/refine/last.pt \
+  --sampler ve --eta 0 --guidance 1 --point_eps_scale 0.5 \
+  --out results/pred
 ```
 
 ## Evaluation
-Put the checkpoints in the `/path/to/kitti/logdir/trained_models/kitti.ckpt`, then run:
+
+Generate the panoramic voxel ground truth, then score a prediction directory. `--key` is `diff`, `refine`, `input` or `target`.
+
 ```
-python evaluation.py
+python scripts/gen_ssc_gt.py --seq 08
+python scripts/evaluate.py --pred results/pred --key refine
 ```
 
 ## Visualization
-Please follow the guide of [dvis](https://github.com/SirWyver/dvis), you need to setup the server before running the script.
+
 ```
-python visualization.py
+python scripts/visualize.py \
+  --ckpt runs/diffusion/last.pt \
+  --refine_ckpt runs/refine/last.pt \
+  --out results/vis
 ```
 
 # Citation
@@ -142,3 +137,4 @@ DiffSSC is released under the [MIT license](./LICENSE). Our code follows several
 - [DVIS](https://github.com/SirWyver/dvis)
 - [LMSCNet](https://github.com/astra-vision/LMSCNet)
 - [SemanticKitti](https://github.com/PRBonn/semantic-kitti-api)
+- [Cylinder3D](https://github.com/xinge008/Cylinder3D)
